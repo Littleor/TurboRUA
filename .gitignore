@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.DS_Store
+._*
+/runs/
+# the verl checkout the code runs with, and the scratch copies its scripts make next to it
+/3rdparty/verl/src*/

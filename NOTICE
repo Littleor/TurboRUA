@@ -1,0 +1,12 @@
+TurboRUA
+Copyright contributors to the TurboRUA project
+
+This product includes software derived from verl (https://github.com/volcengine/verl),
+Copyright 2023-2024 Bytedance Ltd. and/or its affiliates, licensed under the Apache License, Version 2.0:
+the patches under 3rdparty/verl/patches change verl's code, and tests/trainer/test_replay_buffer_on_cpu.py,
+tests/trainer/test_trainer_reissue_on_cpu.py and tests/trainer/test_trainer_session_caps_on_cpu.py derive from
+verl's tests and keep its copyright line.
+
+This product includes a chat template derived from Qwen/Qwen3.5-4B (https://huggingface.co/Qwen/Qwen3.5-4B),
+licensed under the Apache License, Version 2.0: turborua/models/qwen3_5/chat_template.jinja keeps every
+assistant turn's reasoning block in context.

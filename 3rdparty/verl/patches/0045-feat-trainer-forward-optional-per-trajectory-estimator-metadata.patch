@@ -1,0 +1,46 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: turborua <turborua@localhost>
+Date: Mon, 17 Sep 2001 00:00:00 +0000
+Subject: [PATCH] feat(trainer): forward optional per-trajectory estimator
+ metadata
+
+---
+ verl/trainer/ppo/ray_trainer.py     | 2 ++
+ verl/trainer/ppo/v1/trainer_base.py | 7 +++++++
+ 2 files changed, 9 insertions(+)
+
+diff --git a/verl/trainer/ppo/ray_trainer.py b/verl/trainer/ppo/ray_trainer.py
+index ea17ee5f41b97d78c1b2ced34cb17a812be9434a..2c159f494c4b832096321e66f9f9c2a598e0aea1 100644
+--- a/verl/trainer/ppo/ray_trainer.py
++++ b/verl/trainer/ppo/ray_trainer.py
+@@ -257,6 +257,8 @@ def compute_advantage(
+             adv_kwargs["index"] = data.non_tensor_batch["uid"]
+         if "reward_baselines" in data.batch:  # optional
+             adv_kwargs["reward_baselines"] = data.batch["reward_baselines"]
++        if "adv_extra" in data.non_tensor_batch:
++            adv_kwargs["adv_extra"] = data.non_tensor_batch["adv_extra"]
+         # GDPO: pass raw data for per-dimension reward extraction
+         if adv_estimator in (AdvantageEstimator.GDPO, "gdpo"):
+             adv_kwargs["non_tensor_batch"] = data.non_tensor_batch
+diff --git a/verl/trainer/ppo/v1/trainer_base.py b/verl/trainer/ppo/v1/trainer_base.py
+index 764cb99217613f1a8c8ab4f21aadfec0bfb39aaf..ce3d82d9c5a8b309b525fc1fcb8a541be2c81314 100644
+--- a/verl/trainer/ppo/v1/trainer_base.py
++++ b/verl/trainer/ppo/v1/trainer_base.py
+@@ -1817,10 +1817,17 @@ class PPOTrainer(ABC):
+     def _compute_advantage(self, batch: KVBatchMeta, metrics: dict) -> KVBatchMeta:
+         """Compute the advantage of the batch."""
+         fields = ["uid", "response_mask", "rm_scores", "rollout_log_probs", "old_log_probs", "ref_log_prob", "values"]
++        extra_key = self.config.algorithm.get("adv_extra_key")
++        if extra_key:
++            fields.append("extra_fields")
+         data = tq.kv_batch_get(keys=batch.keys, partition_id=batch.partition_id, select_fields=fields)
+ 
++        if extra_key:
++            aux = [getattr(item, "data", item).get(extra_key) for item in data.pop("extra_fields")]
+         response_mask = data["response_mask"]
+         data = DataProto(batch=data.to_padded_tensor())
++        if extra_key:
++            data.non_tensor_batch["adv_extra"] = np.array(aux, dtype=object)
+         data.batch["token_level_scores"] = data.batch["rm_scores"]
+         data.non_tensor_batch["uid"] = np.array(data.batch.pop("uid").tolist(), dtype=object)
+ 

@@ -1,0 +1,73 @@
+# The config of `python -m turborua.sft.main`: verl's SFT trainer (sft_trainer_engine of verl.trainer.config) on TurboRUA's
+# episode exports and TurboRUA's FSDP engine, the RL actor's. A model family's SFT config sets the family's model settings,
+# kernels and precision on top of it, as its RL config does (turborua/models/<family>/sft.yaml, composed as
+# +<family>=sft); a recipe sets the run's own values as overrides.
+hydra:
+  searchpath:
+    - pkg://verl.trainer.config
+    - pkg://turborua.models
+
+defaults:
+  - sft_trainer_engine
+  - _self_
+
+data:
+  # dataset directory: either a release with dataset.json (configs indexed under data/, shared media/ at the root)
+  # or a per-source export (<data_dir>/<source>/train.jsonl with images under each source directory)
+  data_dir: ???
+  sources: ???
+  # the chat template keeping every assistant turn's reasoning in context (set by +<family>=sft, or falls back to
+  # <data_dir>/metadata/chat_template.jinja when present)
+  chat_template: null
+  apply_chat_template_kwargs:
+    enable_thinking: true
+  # the dtype pixel_values are stored in; null: the processor's
+  pixel_dtype: null
+  # episodes per update
+  train_batch_size: 4
+  # tokens per GPU of a micro-batch, ulysses_sequence_parallel_size GPUs sharing it: times that size, at least the
+  # longest episode's
+  use_dynamic_bsz: true
+  max_token_len_per_gpu: 32768
+  pad_mode: no_padding
+  num_workers: 4
+
+model:
+  path: ???
+  trust_remote_code: true
+
+engine:
+  _target_: turborua.sft.engine.TurboRUASFTEngineConfig
+  strategy: fsdp2
+  model_dtype: fp32
+  freeze_vision_encoder: true
+  vision_merger_lr_ratio: 0.5
+
+loss:
+  # the weight of each reasoning token's NLL (through </think>), each answer token's being 1; the loss is their sum over
+  # the update's supervised tokens (1.0: the unweighted token mean)
+  cot_weight: 1.0
+
+optim:
+  lr: 1e-5
+  weight_decay: 0.01
+  clip_grad: 1.0
+  lr_warmup_steps_ratio: 0.05
+  lr_scheduler_type: cosine
+  min_lr_ratio: 0.0
+
+trainer:
+  project_name: turborua-sft
+  experiment_name: ???
+  logger: [console, swanlab]
+  total_epochs: 5
+  seed: 20261204
+  # a checkpoint every save_freq updates beside every epoch's end (-1: those only), the last max_ckpt_to_keep kept
+  # (null: all)
+  save_freq: -1
+  max_ckpt_to_keep: null
+  default_local_dir: ???
+  # every epoch's end exported as a Hugging Face model, <export_dir>/epoch_<k>; null: none
+  export_dir: null
+  # the weights the export keeps in fp32, by module name, the others in bf16
+  export_fp32_modules: []

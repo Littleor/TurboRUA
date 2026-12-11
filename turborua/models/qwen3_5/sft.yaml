@@ -1,0 +1,27 @@
+# @package _global_
+# What an SFT of a Qwen3.5 model (python -m turborua.sft.main) sets on top of turborua/sft/config.yaml: the model
+# settings, kernels and precision the family's RL actor trains with (config.yaml), so that the SFT model and the RL
+# actor are the same network. A model's SFT recipe composes it with the override +qwen3_5=sft.
+data:
+  # the vision tower casts pixel_values to bf16 at its patch embedding
+  pixel_dtype: bf16
+  # Qwen3.5's chat template with every assistant turn's reasoning kept in context, matching the RL agent loop
+  chat_template: turborua/models/qwen3_5/chat_template.jinja
+
+model:
+  use_fused_kernels: true  # the fused forward, through which the family's fp32 head returns its log-probs
+  liger_kwargs:
+    rms_norm: false  # the family installs its own precise RMSNorm
+
+engine:
+  # the vision tower gathered and computed in fp32 on TF32, the residual stream in fp32
+  mixed_precision:
+    fp32_modules: [model.visual]
+    fp32_modules_tf32: true
+    fp32_residual: true
+  # a batched vision attention, the residual stream and the head's logits in fp32, precise RMSNorms
+  kernels: turborua.models.qwen3_5.trainer.training_kernels.Qwen3_5TrainingKernels
+
+trainer:
+  # what the replicas keep in fp32: the vision tower and the Gated DeltaNet's A_log
+  export_fp32_modules: [visual, A_log]

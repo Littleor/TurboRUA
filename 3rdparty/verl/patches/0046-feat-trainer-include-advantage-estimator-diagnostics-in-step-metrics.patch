@@ -1,0 +1,36 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: turborua <turborua@localhost>
+Date: Mon, 17 Sep 2001 00:00:00 +0000
+Subject: [PATCH] feat(trainer): include advantage estimator diagnostics in
+ step metrics
+
+---
+ verl/trainer/ppo/ray_trainer.py     | 1 +
+ verl/trainer/ppo/v1/trainer_base.py | 2 ++
+ 2 files changed, 3 insertions(+)
+
+diff --git a/verl/trainer/ppo/ray_trainer.py b/verl/trainer/ppo/ray_trainer.py
+index 2c159f494c4b832096321e66f9f9c2a598e0aea1..30344c081af25f5993c762324292a421972f94a6 100644
+--- a/verl/trainer/ppo/ray_trainer.py
++++ b/verl/trainer/ppo/ray_trainer.py
+@@ -259,6 +259,7 @@ def compute_advantage(
+             adv_kwargs["reward_baselines"] = data.batch["reward_baselines"]
+         if "adv_extra" in data.non_tensor_batch:
+             adv_kwargs["adv_extra"] = data.non_tensor_batch["adv_extra"]
++            adv_kwargs["adv_metrics"] = data.meta_info.setdefault("adv_metrics", {})
+         # GDPO: pass raw data for per-dimension reward extraction
+         if adv_estimator in (AdvantageEstimator.GDPO, "gdpo"):
+             adv_kwargs["non_tensor_batch"] = data.non_tensor_batch
+diff --git a/verl/trainer/ppo/v1/trainer_base.py b/verl/trainer/ppo/v1/trainer_base.py
+index ce3d82d9c5a8b309b525fc1fcb8a541be2c81314..e1dac7056a40378d6a3d47de1d76a448fe7bc852 100644
+--- a/verl/trainer/ppo/v1/trainer_base.py
++++ b/verl/trainer/ppo/v1/trainer_base.py
+@@ -1864,6 +1864,8 @@ class PPOTrainer(ABC):
+             config=self.config.algorithm,
+         )
+ 
++        metrics.update(data.meta_info.get("adv_metrics", {}))
++
+         # 4. write nested advantages and returns back to TransferQueue
+         fields = ["advantages", "returns"]
+         if self.config.algorithm.use_kl_in_reward:

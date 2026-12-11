@@ -1,0 +1,187 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: turborua <turborua@localhost>
+Date: Mon, 17 Sep 2001 00:00:00 +0000
+Subject: [PATCH] [fsdp] fix: the checkpoint-input offload carves every
+ forward's inputs from one pinned buffer
+
+CheckpointInputOffload pinned each input with torch.empty(pin_memory=True). PyTorch's pinned memory cache rounds a
+block up to a power of two, gives it again only to a request of the same rounded size and never returns it: an actor
+update of micro-batches of every length kept one set of blocks per size, several times what its largest forward holds
+(a Qwen3.5-4B trainer of 124k-token micro-batches held about 141 GiB, for a largest forward of 38 GiB).
+
+Each forward's inputs now take consecutive 512-byte-aligned slices of one pinned buffer, which the next forward reuses
+once the last one's inputs all came back. A forward larger than any before sends what does not fit through the cache;
+the next forward synchronizes the device, empties the cache of the old buffer and those blocks, and grows the buffer
+to the larger forward's size.
+---
+ .../test_checkpoint_input_offload_on_gpu.py   | 88 ++++++++++++++++++-
+ verl/utils/activation_offload.py              | 27 +++++-
+ 2 files changed, 113 insertions(+), 2 deletions(-)
+
+diff --git a/tests/utils/test_checkpoint_input_offload_on_gpu.py b/tests/utils/test_checkpoint_input_offload_on_gpu.py
+index b2cf46b11f471e96dbf3cff4a1c7d9f6e1d33b58..d77917884f6d4fdb3f6693c0ca800da2ce68d2bb 100644
+--- a/tests/utils/test_checkpoint_input_offload_on_gpu.py
++++ b/tests/utils/test_checkpoint_input_offload_on_gpu.py
+@@ -1,14 +1,20 @@
+ import functools
++import gc
+ 
+ import pytest
+ import torch
+ from torch.utils.checkpoint import checkpoint
+ 
+-from verl.utils.activation_offload import CheckpointInputOffload
++from verl.utils.activation_offload import CheckpointInputOffload, OffloadedTensor
+ 
+ pytestmark = pytest.mark.skipif(not torch.cuda.is_available(), reason="the copies run on CUDA streams")
+ 
+ WIDTH, TOKENS, LAYERS = 1024, 2048, 6  # each layer's input 8 MiB in fp32, above the offload's minimum
++SIDE, POSITIONS = 999, 129  # a bf16 side input of 1998 bytes a token, int64 positions of 1032: no multiple of 512
++# the tokens of an update's micro-batches: the first goes to the cache, a smaller one to the buffer the next forward
++# grows, a larger one past its end, the same again to the buffer grown to it, then smaller ones
++MICRO_BATCHES = (2048, 1531, 3001, 3001, 1100, 2999)
++IN_BUFFER = (False, True, None, True, True, True)  # whether a micro-batch's inputs all went to the buffer, or some
+ 
+ 
+ class Block(torch.nn.Module):
+@@ -52,3 +58,83 @@ def test_the_offloaded_inputs_give_the_same_gradients():
+     assert all(torch.equal(a, b) for a, b in zip(expected, gradients, strict=True))
+     assert packed.count(torch.Size([TOKENS, WIDTH])) == LAYERS  # every block's input went through the hooks
+     assert offload.pending == []  # and came back exactly once
++
++
++class MixedBlock(torch.nn.Module):
++    """A block whose checkpoint keeps an fp32 residual, a bf16 side input and int64 positions, as a Qwen3.5 layer keeps
++    its fp32 residual stream beside its position embeddings: inputs of several dtypes and sizes."""
++
++    def __init__(self):
++        super().__init__()
++        self.linear = torch.nn.Linear(WIDTH, WIDTH)
++        self.side = torch.nn.Linear(SIDE, WIDTH, dtype=torch.bfloat16)
++        self.gradient_checkpointing = True
++        self._gradient_checkpointing_func = functools.partial(checkpoint, use_reentrant=False)
++
++    def forward(self, x, side, positions):
++        return x + self._gradient_checkpointing_func(self.inner, x, side, positions)
++
++    def inner(self, x, side, positions):
++        return torch.tanh(self.linear(x) + self.side(side).float() * positions.float().cos().mean(-1, keepdim=True))
++
++
++class MicroBatches:
++    """An update's micro-batches through the same blocks, back to back without a host sync as an actor update
++    accumulates them: the gradients, each input the offload packed beside what its backward got back, and per
++    micro-batch whether each packed input went to the buffer."""
++
++    @staticmethod
++    def run(offload: CheckpointInputOffload | None) -> tuple[list, list, list]:
++        torch.manual_seed(0)
++        blocks = torch.nn.ModuleList([MixedBlock() for _ in range(LAYERS)]).cuda()
++        packed, pairs, in_buffer = {}, [], []
++        if offload is not None:
++            offload.install(blocks)
++            pack, unpack = offload.pack, offload.unpack
++
++            def recording_pack(tensor):
++                saved = pack(tensor)
++                if isinstance(saved, OffloadedTensor):
++                    packed[id(saved)] = tensor.clone()
++                    buffer = offload.buffer.untyped_storage().data_ptr()
++                    in_buffer[-1].append(saved.host.untyped_storage().data_ptr() == buffer)
++                return saved
++
++            def recording_unpack(saved):
++                tensor = unpack(saved)
++                if isinstance(saved, OffloadedTensor):
++                    pairs.append((packed.pop(id(saved)), tensor.clone()))
++                return tensor
++
++            offload.pack, offload.unpack = recording_pack, recording_unpack
++        input_grads = []
++        for tokens in MICRO_BATCHES:
++            in_buffer.append([])
++            x = torch.randn(tokens, WIDTH, device="cuda", requires_grad=True)
++            side = torch.randn(tokens, SIDE, device="cuda", dtype=torch.bfloat16, requires_grad=True)
++            positions = torch.randint(0, 1 << 20, (tokens, POSITIONS), device="cuda")
++            hidden = x
++            for block in blocks:
++                hidden = block(hidden, side, positions)
++            hidden.square().sum().backward()
++            input_grads += [x.grad, side.grad]
++        return [p.grad for p in blocks.parameters()] + input_grads, pairs, in_buffer
++
++
++def test_micro_batches_of_any_size_get_back_exactly_what_they_offloaded():
++    gc.collect()
++    active = torch.cuda.host_memory_stats()["active_requests.current"]
++    offload = CheckpointInputOffload()
++    gradients, pairs, in_buffer = MicroBatches.run(offload)
++    stats = torch.cuda.host_memory_stats()  # before any comparison: reading a result back pins a block of its own
++    expected, _, _ = MicroBatches.run(None)
++
++    assert all(torch.equal(a, b) for a, b in zip(expected, gradients, strict=True))
++    assert len(pairs) == 3 * LAYERS * len(MICRO_BATCHES) and offload.pending == []  # every input came back once
++    assert all(torch.equal(packed, unpacked) for packed, unpacked in pairs)  # as it went
++    assert [all(b) if all(b) or not any(b) else None for b in in_buffer] == list(IN_BUFFER)
++    # the buffer is the largest micro-batch's inputs, and growing it left no block in the cache but it
++    largest = max(MICRO_BATCHES) * (WIDTH * 4 + SIDE * 2 + POSITIONS * 8) * LAYERS
++    assert 0 <= offload.buffer.numel() - largest < 3 * LAYERS * CheckpointInputOffload.ALIGN
++    assert stats["active_requests.current"] == active + 1
++    assert stats["allocated_bytes.current"] == stats["active_bytes.current"]
+diff --git a/verl/utils/activation_offload.py b/verl/utils/activation_offload.py
+index 5c0c78e949895cbeabe93cdd775d830b7ba0b13e..029e3259f5331c5d4893c006035952d7b75b1fc4 100644
+--- a/verl/utils/activation_offload.py
++++ b/verl/utils/activation_offload.py
+@@ -514,11 +514,18 @@ class CheckpointInputOffload:
+     # with gradient checkpointing these inputs are all that outlives a layer's forward; the copies run on their own
+     # streams, and the backward fetches each one while the layer after it still computes
+     MIN_BYTES = 1 << 20  # smaller tensors stay on the device: their copies would cost more than they free
++    ALIGN = 512  # an input's offset in the buffer, a multiple of every dtype's size
+ 
+     def __init__(self):
+         self.copy_out = get_torch_device().Stream()
+         self.copy_in = get_torch_device().Stream()
+         self.pending = []  # offloaded, not yet unpacked, in the order the forward saved them
++        # one pinned buffer each forward's inputs are carved from, reused by the next: PyTorch's pinned memory cache
++        # rounds every block up to a power of two and keeps all it ever made, one set per size, several times what
++        # the largest forward holds
++        self.buffer = torch.empty(0, dtype=torch.uint8)
++        self.used = 0  # bytes of the buffer the current forward's inputs take
++        self.needed = 0  # bytes the largest forward so far took
+ 
+     def install(self, model) -> None:
+         """Wrap the checkpoint function of every layer that checkpoints."""
+@@ -535,7 +542,17 @@ class CheckpointInputOffload:
+     def pack(self, tensor: torch.Tensor):
+         if not tensor.is_cuda or not tensor.is_contiguous() or tensor.numel() * tensor.element_size() < self.MIN_BYTES:
+             return tensor
+-        host = torch.empty(tensor.shape, dtype=tensor.dtype, pin_memory=True)
++        if not self.pending:  # a new forward: the last one's inputs all came back
++            self.used = 0
++            if self.needed > self.buffer.numel():
++                self.grow()
++        start = -(-self.used // self.ALIGN) * self.ALIGN
++        self.used = start + tensor.numel() * tensor.element_size()
++        self.needed = max(self.needed, self.used)
++        if self.used <= self.buffer.numel():
++            host = self.buffer[start : self.used].view(tensor.dtype).view(tensor.shape)
++        else:  # a forward larger than any before: the cache holds the rest until the next forward grows the buffer
++            host = torch.empty(tensor.shape, dtype=tensor.dtype, pin_memory=True)
+         self.copy_out.wait_stream(get_torch_device().current_stream())
+         with get_torch_device().stream(self.copy_out):
+             host.copy_(tensor, non_blocking=True)
+@@ -562,6 +579,14 @@ class CheckpointInputOffload:
+         gpu.record_stream(current)
+         return gpu
+ 
++    def grow(self) -> None:
++        """A buffer of the largest forward's size in place of the last, the cache emptied of both it and the blocks
++        of the inputs that did not fit."""
++        get_torch_device().synchronize()  # the copies from and into them are done
++        self.buffer = torch.empty(0, dtype=torch.uint8)
++        torch._C._host_emptyCache()
++        self.buffer = torch.empty(self.needed, dtype=torch.uint8, pin_memory=True)
++
+     def fetch(self, saved: OffloadedTensor) -> None:
+         """Start the copy back to the device on the copy-in stream, once."""
+         if saved.gpu is not None:

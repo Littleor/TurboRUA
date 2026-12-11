@@ -1,0 +1,77 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "turborua"
+version = "0.1.0"
+description = "TurboRUA: Scaling Down Tool-Free Robot-Use Agents"
+license = {text = "Apache-2.0"}
+requires-python = ">=3.10"  # the LIBERO simulators' Python; the trainer's is 3.12
+# TurboRUA runs in the environments scripts/install.sh builds, each from the extra of its name below at the versions of
+# its directory under scripts/install: none of them is a requirement of the package itself
+dependencies = []
+
+[project.optional-dependencies]
+swanlab = ["swanlab"]
+# the training and rollout environment, next to the requirements.txt of the patched verl checkout: the GPU stack, cupy
+# (verl's NCCL weight sync), flash-linear-attention (Ulysses on Qwen3.5), qwen-vl-utils (the agent loop's images) and
+# the tests
+verl = [
+    "torch", "torchvision", "torchaudio", "vllm", "cupy-cuda13x", "flash-linear-attention", "qwen-vl-utils",
+    "pytest", "pytest-asyncio",
+]
+# what a GPU machine adds to it: the CUDA compiler with its headers, FlashInfer's precompiled kernels, and the tools
+# of the source builds (without ninja a build compiles one file at a time)
+verl_gpu = [
+    "nvidia-cuda-nvcc", "nvidia-cuda-crt", "nvidia-nvvm", "nvidia-cuda-cccl", "nvidia-cuda-profiler-api",
+    "flashinfer-cubin", "ninja", "wheel",
+]
+# a LIBERO simulator environment, next to the LIBERO checkout
+libero = [
+    "numpy", "pyyaml", "tqdm", "psutil", "requests", "Pillow", "imageio", "imageio-ffmpeg", "torch", "torchvision",
+    "pyarrow", "robosuite", "termcolor", "mujoco", "bddl", "future", "easydict", "cloudpickle", "matplotlib",
+    "opencv-python", "gym",
+]
+# LIBERO-Plus's env wrapper imports its sensor-noise stack too: Wand (ImageMagick's MagickWand) and scikit-image
+libero_plus = [
+    "numpy", "pyyaml", "tqdm", "psutil", "requests", "Pillow", "imageio", "imageio-ffmpeg", "torch", "torchvision",
+    "pyarrow", "robosuite", "termcolor", "mujoco", "bddl", "future", "easydict", "cloudpickle", "matplotlib",
+    "opencv-python", "gym", "Wand", "scikit-image", "scipy",
+]
+
+[tool.setuptools.packages.find]
+include = ["turborua*"]
+
+[tool.setuptools.package-data]
+# the prompts, the families' tool configs, episodes and chat templates, the agent loop's registry entry, and
+# utils/sitecustomize/
+turborua = [
+    "**/*.md", "**/*.yaml", "**/*.json", "**/*.jinja",
+    "utils/sitecustomize/sitecustomize.py",
+]
+
+[tool.ruff]
+line-length = 120  # verl's, so that code moved between the two keeps its formatting
+src = [".", "tests", "tests/sim"]
+
+[tool.ruff.lint]
+isort = {known-first-party = ["turborua", "verl"]}
+select = [
+    "E",   # pycodestyle
+    "F",   # Pyflakes
+    "UP",  # pyupgrade
+    "B",   # flake8-bugbear
+    "I",   # isort
+    "G",   # flake8-logging-format
+]
+ignore = [
+    "E501",  # line too long: the formatter wraps code; comments and strings are not rewrapped
+    "B905",  # zip() without strict=
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--strict-markers"
+faulthandler_timeout = 300  # seconds: a test still running then gets every thread's stack written to the output
+markers = ["integration: starts Ray and simulator server processes, so it takes minutes"]

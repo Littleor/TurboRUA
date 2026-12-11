@@ -1,0 +1,72 @@
+# Cold-Start SFT (Qwen3.5-4B on 8×A100 80 GB)
+
+[`run_sft.sh`](run_sft.sh) fine-tunes `Qwen/Qwen3.5-4B` on [`336labs/TurboRUA-Data`](https://huggingface.co/datasets/336labs/TurboRUA-Data) (or a custom per-source episode export) using BF16, ZeRO-2 and Ulysses sequence parallelism.
+
+## Dataset Download
+
+Download and restore `336labs/TurboRUA-Data` to `$WORK_DIR/datasets/TurboRUA-Data` (set `HF_TOKEN` if accessing a private repository):
+
+```bash
+export WORK_DIR=/path/to/turborua-work
+bash scripts/download_dataset.sh
+```
+
+[`scripts/download_dataset.sh`](../../scripts/download_dataset.sh) downloads the Hugging Face dataset repository and runs its `restore_dataset.py`, which verifies `SHA256SUMS`, extracts `media/part-*.tar` into `$DATA_DIR/media/<sha256>.png`, verifies every image hash against `media_manifest.jsonl`, and checks all image references across the five configurations (~36 GB disk space including archives and extracted PNGs).
+
+Available configurations in `336labs/TurboRUA-Data`:
+
+| Configuration | Episodes | Description |
+| --- | ---: | --- |
+| `teacher_sampling` | 2,263 | Teacher-sampled trajectories with original reasoning |
+| `student_sampling` | 367 | Student-sampled trajectories |
+| `teacher_sampling_cleancot` | 2,263 | Paired teacher trajectories with cleaned reasoning |
+| `expert_libero_official` | 266 | Expert-annotated official LIBERO demonstration trajectories |
+| `expert_extra` | 392 | Additional expert-annotated trajectories |
+
+## Recipe Details
+
+- Each update trains on four complete, right-padded episodes shared by all SP ranks. The sampler mixes tasks and sources, using length quartiles to limit padding. It keeps the final partial batch.
+- The [chat template](../../turborua/models/qwen3_5/chat_template.jinja) retains every assistant turn's reasoning. The loss averages over all supervised tokens after the generation prompt through `<|im_end|>\n`, including the newline.
+- The vision encoder is frozen except for the merger. AdamW uses a learning rate of `1e-5` for the language model and `5e-6` for the merger, weight decay `0.01` on matrices, and gradient clipping at `1.0`. The five-epoch cosine schedule starts with 5% linear warmup (rounded up). Seed: `20261204`.
+
+## Usage
+
+```bash
+export WORK_DIR=/path/to/turborua-work
+# After scripts/install.sh, install the SFT dependencies separately from the RL environment.
+bash examples/sft/install.sh
+# Optional: two ordinary updates and a longest-episode stress test. No checkpoint is saved.
+RUN=$WORK_DIR/runs/sft/preflight bash examples/sft/run_sft.sh --preflight
+RUN=$WORK_DIR/runs/sft/qwen3_5_4b_sft \
+  bash examples/sft/run_sft.sh
+```
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `WORK_DIR` | Required | Directory built by `scripts/install.sh` |
+| `RUN` | Required | Unique output directory for checkpoints, exports, and logs |
+| `DATA_DIR` | `$WORK_DIR/datasets/TurboRUA-Data` | Dataset directory prepared by `scripts/download_dataset.sh` |
+| `MODEL` | `$WORK_DIR/models/Qwen3.5-4B` | Base model directory |
+| `SOURCES` | `teacher_sampling student_sampling expert_libero_official expert_extra` | Space-separated dataset configurations to train on |
+| `NPROC` / `SP` | `8` / `8` | GPUs and Ulysses sequence-parallel size |
+| `SFT_BACKEND` | `zero2` | One SP group (`SP=NPROC`), or `fsdp2` for the packed veRL trainer |
+
+The default backend saves resumable checkpoints under `$RUN/ckpt/checkpoint-<step>`. Each `$RUN/models/epoch_<k>` links to the corresponding Hugging Face checkpoint. Re-run the same command to resume from the latest checkpoint.
+
+### Optional FSDP2 Backend
+
+With `SFT_BACKEND=fsdp2`, `TOKENS_PER_GPU` sets the micro-batch token budget (default 81920). Extra positional arguments are Hydra overrides of [config.yaml](../../turborua/sft/config.yaml), e.g. `loss.cot_weight=0.5`.
+
+To re-export the latest FSDP2 checkpoint, set `RUN` to your FSDP2 run directory and use a new target directory:
+
+```bash
+export WORK_DIR=/path/to/turborua-work
+RUN="$WORK_DIR/runs/sft/qwen3_5_4b_sft_fsdp2"
+STEP=$(cat "$RUN/ckpt/latest_checkpointed_iteration.txt")
+PYTHONPATH="$PWD:$PWD/3rdparty/verl/src" "$WORK_DIR/envs/verl/bin/python" -m turborua.sft.export \
+  --checkpoint "$RUN/ckpt/global_step_$STEP" \
+  --model "$WORK_DIR/models/Qwen3.5-4B" \
+  --chat-template turborua/models/qwen3_5/chat_template.jinja \
+  --fp32-modules visual A_log \
+  --target "$RUN/models/manual_step_$STEP"
+```
