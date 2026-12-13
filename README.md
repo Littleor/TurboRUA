@@ -8,6 +8,7 @@
 ### Think Faster, Act Better: Scaling Down Tool-Free Robot-Use Agents
 
 <a href="https://littleor.github.io/TurboRUA/"><img src="assets/badges/project-page.svg" alt="Project Page"></a>
+<a href="assets/turborua-paper.pdf"><img src="assets/badges/paper.svg" alt="TurboRUA Paper (PDF)"></a>
 <a href="https://huggingface.co/collections/336labs/turborua"><img src="assets/badges/huggingface-models.svg" alt="Hugging Face Models"></a>
 <a href="https://huggingface.co/datasets/336labs/TurboRUA-Data"><img src="assets/badges/huggingface-datasets.svg" alt="Hugging Face Datasets"></a>
 
@@ -25,7 +26,7 @@ The recipe combines policy-mediated distillation for cold-start SFT; online RL w
 
 ## Release
 
-- [ ] Paper
+- [x] [Paper (PDF)](assets/turborua-paper.pdf)
 - [ ] Model checkpoints
 - [ ] Training data
 - [x] Training and evaluation code
