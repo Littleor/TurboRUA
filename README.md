@@ -14,19 +14,19 @@
 
 </div>
 
-**TurboRUA** is a 4B tool-free robot-use agent: a vision-language model (Qwen3.5-4B) that controls a robot directly from RGB observations, with no external perception stack or motion primitives.
+**TurboRUA** is a framework for training and running compact, tool-free robot-use agents (RUAs). Our agent uses Qwen3.5-4B to generate robot actions directly from language instructions, RGB images, robot states, and interaction history, without external perception tools or motion primitives.
 
 <p align="center"><img src="assets/overview.png" width="100%" alt="TurboRUA overview"></p>
 
-- **Train lightly.** 344 A100 GPU-hours on a single 8×A100 node (8 h SFT + 35 h RL).
-- **Think faster.** 8.62 s per action on one RTX 5090, 3.6× faster than 27B PEAR (31.02 s).
-- **Act better.** 74.7% on LIBERO, on par with 27B PEAR (74.4%); 68.9% on unseen LIBERO-Plus perturbations and 63.3% on LIBERO-Para, ahead of both 27B PEAR and the tool-augmented CaPtain-4B.
+- **Train efficiently.** Training takes 344 A100 GPU-hours on a single 8×A100 node (8 h SFT + 35 h RL).
+- **Think faster.** TurboRUA (RL) averages 8.62 s per action on one RTX 5090, 3.6× faster than 27B PEAR (31.02 s).
+- **Act better.** TurboRUA (RL) achieves 74.7% success on LIBERO, on par with 27B PEAR (74.4%). It outperforms both PEAR and the tool-augmented CaPtain-4B on unseen LIBERO-Plus perturbations (68.9%) and LIBERO-Para object-reference paraphrases (63.3%).
 
-The recipe combines policy-mediated distillation for cold-start SFT; online RL with a privileged process reward, a token-level degeneration penalty and an action-efficiency reward; and a training-free sliding context window at inference.
+We train in two stages: **multi-source supervised fine-tuning (SFT)** on teacher, expert, and student trajectories, followed by **online reinforcement learning (RL)** in simulation. At inference, **test-time context management** keeps key turns in full and compacts the rest of the interaction history to robot states and actions.
 
 ## News
 
-- **2026-12-14:** We open-sourced TurboRUA's [training and evaluation code](https://github.com/Littleor/TurboRUA), [model checkpoints](https://huggingface.co/collections/336labs/turborua), and [training dataset](https://huggingface.co/datasets/336labs/TurboRUA-Data).
+- **2026-12-14:** We released the [TurboRUA paper](assets/turborua-paper.pdf) and open-sourced our [training and evaluation code](https://github.com/Littleor/TurboRUA), [model checkpoints](https://huggingface.co/collections/336labs/turborua), and [training dataset](https://huggingface.co/datasets/336labs/TurboRUA-Data).
 
 ## Release
 
@@ -37,7 +37,7 @@ The recipe combines policy-mediated distillation for cold-start SFT; online RL w
 
 ## Installation
 
-Use [`scripts/install.sh`](scripts/install.sh) to set up the base environments under one `WORK_DIR` (outside `$HOME`). The [SFT instructions](#1-cold-start-sft) include the separate ZeRO-2 install step. See [`docs/getting_started/installation.md`](docs/getting_started/installation.md) for full requirements and options.
+Use [`scripts/install.sh`](scripts/install.sh) to set up the base environments under one `WORK_DIR` (outside `$HOME`). The [SFT instructions](#1-multi-source-sft) include the separate ZeRO-2 install step. See [`docs/getting_started/installation.md`](docs/getting_started/installation.md) for full requirements and options.
 
 ```bash
 git clone https://github.com/Littleor/TurboRUA.git && cd TurboRUA
@@ -58,7 +58,7 @@ $WORK_DIR/bin/uv pip install --python "$WORK_DIR/envs/verl/bin/python" swanlab
 
 ## Training
 
-### 1. Cold-Start SFT
+### 1. Multi-Source SFT
 
 Download and verify the SFT dataset ([`336labs/TurboRUA-Data`](https://huggingface.co/datasets/336labs/TurboRUA-Data)) into `$WORK_DIR/datasets/TurboRUA-Data` (~36 GB disk space after extracting image shards):
 
@@ -76,9 +76,11 @@ RUN=$WORK_DIR/runs/sft/qwen3_5_4b_sft \
   bash examples/sft/run_sft.sh
 ```
 
-### 2. Online RL (Stage 1)
+### 2. Online RL
 
-Runs online GRPO from a cold-start SFT checkpoint on one 8×A100 node (6 rollout GPUs + 2 FSDP2 trainer GPUs) across all four LIBERO suites (`turborua/envs/libero/configs/libero_stage1.json`), combining privileged milestone process reward, token-level degeneration/failed-turn penalty, outcome-preserving action-efficiency reward (`efficiency_beta=0.5`), and `low_var_kl` (`kl_loss_coef=0.01`) regularization to the SFT reference policy. See [`examples/rl/README.md`](examples/rl/README.md).
+Starting from TurboRUA (SFT), run online GRPO across all four LIBERO suites (`turborua/envs/libero/configs/libero_stage1.json`) on one 8×A100 node (6 rollout GPUs + 2 FSDP2 trainer GPUs).
+
+The **process reward** tracks task milestones using privileged simulator states. **Token-level advantage assignment** penalizes degenerate generation. For episodes with the same process reward, the **efficiency-oriented advantage adjustment** (`efficiency_beta=0.5`) favors fewer actions and simulator steps. A KL penalty (`low_var_kl`, `kl_loss_coef=0.01`) keeps the policy close to the frozen SFT reference. See [`examples/rl/README.md`](examples/rl/README.md).
 
 Start the two logical Ray nodes (keep running in terminal 1):
 
@@ -87,7 +89,7 @@ export WORK_DIR=/path/to/turborua-work
 bash examples/rl/start_ray.sh
 ```
 
-Launch Stage 1 RL (terminal 2):
+Launch online RL (terminal 2):
 
 ```bash
 export WORK_DIR=/path/to/turborua-work
@@ -133,13 +135,17 @@ RUN=$WORK_DIR/runs/eval/libero \
 RUN=$WORK_DIR/runs/eval/libero_plus \
   bash examples/eval/eval_libero_plus.sh
 
-# LIBERO-Para (259 Obj paraphrases; full 4,092: libero_para.json)
+# LIBERO-Para (259 object-reference paraphrases; full 4,092: libero_para.json)
 EPISODES=$PWD/turborua/envs/libero/configs/libero_para_obj.json \
 RUN=$WORK_DIR/runs/eval/libero_para_obj \
   bash examples/eval/eval_libero.sh
 ```
 
-To enable TurboRUA's training-free sliding context window at inference (for example on long-horizon tasks), pass `CONTEXT_KEEP_FIRST` / `CONTEXT_KEEP_RECENT` (and optional compaction/milestone flags) to any embodied evaluation script; see [`examples/eval/README.md`](examples/eval/README.md). Optional evaluators for LIBERO-PRO, RoboDojo, RoboLab-120, and general-capability EvalScope benchmarks are also included under [`examples/eval/`](examples/eval/README.md).
+### Test-Time Context Management
+
+The evaluation scripts keep the full history by default. With the [paper's settings](examples/eval/README.md#training-free-sliding-context-window-inference), context compaction starts once the history exceeds 20 turns. The agent retains the first turn, the three most recent turns, and up to four **sink turns** marking key events such as grasps or slips in full. For all other turns, it keeps only the textual robot state and action.
+
+Optional evaluators for LIBERO-PRO, RoboDojo, RoboLab-120, and general-capability EvalScope benchmarks are also included under [`examples/eval/`](examples/eval/README.md).
 
 ## Repository Structure
 
@@ -147,8 +153,8 @@ To enable TurboRUA's training-free sliding context window at inference (for exam
 TurboRUA/
 ├── turborua/                  # Core Python package
 │   ├── sft/                   # Multi-turn episode SFT trainer, dataset, FSDP engine & HF export
-│   ├── trainer/               # Online RL trainer, grpo_progress + efficiency advantage, replay buffer
-│   ├── agent_loop/            # Multi-turn agent loop, sliding context window, degeneration/repetition detectors
+│   ├── trainer/               # Online RL trainer, token-level advantages, efficiency adjustment, replay buffer
+│   ├── agent_loop/            # Multi-turn agent loop, test-time context management, degeneration/repetition detectors
 │   ├── rollout/               # vLLM async server, fp32 module preservation, NCCL weight sync, optional LMCache
 │   ├── eval/                  # Embodied rollout evaluator & optional general EvalScope runner
 │   ├── envs/                  # LIBERO (with privileged milestones), LIBERO-Plus, LIBERO-PRO, RoboDojo, RoboLab
@@ -159,8 +165,8 @@ TurboRUA/
 │   └── utils/                 # Logging, model merger, Ray & FD-table helpers
 ├── examples/
 │   ├── models/qwen3_5_4b.sh   # Qwen3.5-4B model & hardware settings
-│   ├── sft/                   # Cold-start SFT recipe
-│   ├── rl/                    # Single-node Ray launcher & Stage 1 RL recipe
+│   ├── sft/                   # Multi-source SFT recipe
+│   ├── rl/                    # Single-node Ray launcher & online RL recipe
 │   └── eval/                  # LIBERO / LIBERO-Plus / LIBERO-Para (+ optional PRO/RoboDojo/RoboLab/General)
 ├── scripts/                   # Reproducible uv/conda-forge installer, model & dataset download, Ray & export
 ├── 3rdparty/                  # Pinned upstream veRL (and optional disabled LMCache) patch stacks
