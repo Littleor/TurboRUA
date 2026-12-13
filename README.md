@@ -24,11 +24,15 @@
 
 The recipe combines policy-mediated distillation for cold-start SFT; online RL with a privileged process reward, a token-level degeneration penalty and an action-efficiency reward; and a training-free sliding context window at inference.
 
+## News
+
+- **2026-12-14:** We open-sourced TurboRUA's [training and evaluation code](https://github.com/Littleor/TurboRUA), [model checkpoints](https://huggingface.co/collections/336labs/turborua), and [training dataset](https://huggingface.co/datasets/336labs/TurboRUA-Data).
+
 ## Release
 
 - [x] [Paper (PDF)](assets/turborua-paper.pdf)
-- [ ] Model checkpoints
-- [ ] Training data
+- [x] Model checkpoints
+- [x] Training data
 - [x] Training and evaluation code
 
 ## Installation
@@ -56,7 +60,7 @@ $WORK_DIR/bin/uv pip install --python "$WORK_DIR/envs/verl/bin/python" swanlab
 
 ### 1. Cold-Start SFT
 
-Download and verify the SFT dataset ([`336labs/TurboRUA-Data`](https://huggingface.co/datasets/336labs/TurboRUA-Data)) into `$WORK_DIR/datasets/TurboRUA-Data` (set `HF_TOKEN` if accessing a private repository; ~36 GB disk space after extracting image shards):
+Download and verify the SFT dataset ([`336labs/TurboRUA-Data`](https://huggingface.co/datasets/336labs/TurboRUA-Data)) into `$WORK_DIR/datasets/TurboRUA-Data` (~36 GB disk space after extracting image shards):
 
 ```bash
 export WORK_DIR=/path/to/turborua-work
