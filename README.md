@@ -8,7 +8,7 @@
 ### Think Faster, Act Better: Scaling Down Tool-Free Robot-Use Agents
 
 <a href="https://littleor.github.io/TurboRUA/"><img src="assets/badges/project-page.svg" alt="Project Page"></a>
-<a href="assets/turborua-paper.pdf"><img src="assets/badges/paper.svg" alt="TurboRUA Paper (PDF)"></a>
+<a href="https://arxiv.org/abs/2612.21840"><img src="assets/badges/paper.svg" alt="TurboRUA Paper (arXiv)"></a>
 <a href="https://huggingface.co/collections/336labs/turborua"><img src="assets/badges/huggingface-models.svg" alt="Hugging Face Models"></a>
 <a href="https://huggingface.co/datasets/336labs/TurboRUA-Data"><img src="assets/badges/huggingface-datasets.svg" alt="Hugging Face Datasets"></a>
 
@@ -26,11 +26,11 @@ We train in two stages: **multi-source supervised fine-tuning (SFT)** on teacher
 
 ## News
 
-- **2026-12-14:** We released the [TurboRUA paper](assets/turborua-paper.pdf) and open-sourced our [training and evaluation code](https://github.com/Littleor/TurboRUA), [model checkpoints](https://huggingface.co/collections/336labs/turborua), and [training dataset](https://huggingface.co/datasets/336labs/TurboRUA-Data).
+- **2026-12-14:** We released the [TurboRUA paper](https://arxiv.org/abs/2612.21840) and open-sourced our [training and evaluation code](https://github.com/Littleor/TurboRUA), [model checkpoints](https://huggingface.co/collections/336labs/turborua), and [training dataset](https://huggingface.co/datasets/336labs/TurboRUA-Data).
 
 ## Release
 
-- [x] [Paper (PDF)](assets/turborua-paper.pdf)
+- [x] [Paper (arXiv)](https://arxiv.org/abs/2612.21840)
 - [x] Model checkpoints
 - [x] Training data
 - [x] Training and evaluation code
@@ -177,11 +177,13 @@ TurboRUA/
 ## Citation
 
 ```bibtex
-@misc{zhang2026turborua,
-  title        = {Think Faster, Act Better: Scaling Down Tool-Free Robot-Use Agents},
-  author       = {Zhang, Dengming and Tang, Jun-Tao and Wang, Kengyi and Hu, Xiru and Wang, Chenyu and Liu, Minghao and Xie, Enrong and Yang, Yilin and Chen, Mingda},
-  year         = {2026},
-  howpublished = {\url{https://littleor.github.io/TurboRUA/}},
-  note         = {Project page}
+@misc{zhang2026thinkfasteractbetter,
+  title         = {Think Faster, Act Better: Scaling Down Tool-Free Robot-Use Agents},
+  author        = {Dengming Zhang and Jun-Tao Tang and Kengyi Wang and Xiru Hu and Chenyu Wang and Minghao Liu and Enrong Xie and Yilin Yang and Mingda Chen},
+  year          = {2026},
+  eprint        = {2612.21840},
+  archivePrefix = {arXiv},
+  primaryClass  = {cs.RO},
+  url           = {https://arxiv.org/abs/2612.21840},
 }
 ```
