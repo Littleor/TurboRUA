@@ -1,11 +1,11 @@
 """Qwen3.5 episode SFT with one sequence-parallel group and ZeRO-2."""
 
 import argparse
+import json
 from pathlib import Path
 
 import torch
 import torch.distributed as dist
-import torch.nn.functional as F
 from liger_kernel.transformers import apply_liger_kernel_to_qwen3_5
 from omegaconf import OmegaConf
 from transformers import (
@@ -63,12 +63,14 @@ class EpisodeTrainer(Trainer):
         return self.optimizer
 
     def compute_loss(self, model, inputs, return_outputs=False, num_items_in_batch=None):
-        # Shift before sharding to retain the next-token target across every SP boundary.
         labels = inputs.pop("labels")
-        count = labels[:, 1:].ne(-100).sum()
-        shifted = F.pad(labels[:, 1:], (0, 1), value=-100)
+        targets = sequence_parallel.shift_targets(labels, inputs["attention_mask"] if self.pack_episodes else None)
+        count = targets.ne(-100).sum()
+        if self.pack_episodes:
+            self.padded_tokens = labels.numel()
+            self.packed_tokens = targets.numel()
         outputs = model(
-            **inputs, shift_labels=sequence_parallel.local_tokens(shifted, -1, -100), num_items_in_batch=count
+            **inputs, shift_labels=sequence_parallel.local_tokens(targets, -1, -100), num_items_in_batch=count
         )
         # ZeRO averages parameter gradients across ranks, but each rank scores only its own tokens.
         loss = outputs.loss * dist.get_world_size()
@@ -77,8 +79,13 @@ class EpisodeTrainer(Trainer):
 
     def log(self, logs, start_time=None):
         if "loss" in logs:
-            logs.update(supervised_tokens=self.supervised_tokens, step=self.state.global_step,
-                        peak_gib=torch.cuda.max_memory_allocated() / 2**30)
+            if self.pack_episodes:
+                logs.update(padded_tokens=self.padded_tokens, packed_tokens=self.packed_tokens)
+            logs.update(
+                supervised_tokens=self.supervised_tokens,
+                step=self.state.global_step,
+                peak_gib=torch.cuda.max_memory_allocated() / 2**30,
+            )
         return super().log(logs, start_time)
 
 
@@ -115,14 +122,29 @@ def main():
     parser.add_argument("--sources", nargs="+", required=True)
     parser.add_argument("--run", required=True, type=Path)
     parser.add_argument("--preflight", action="store_true")
+    parser.add_argument(
+        "--pack-episodes",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Pack independent episodes for the language model (default: enabled).",
+    )
+    parser.add_argument(
+        "--stop-after-epoch", type=int, help="Stop after this epoch without shortening the LR schedule."
+    )
     options = parser.parse_args()
     config = OmegaConf.load(Path(__file__).with_name("config.yaml"))
+    stop = options.stop_after_epoch
+    if stop is not None and not 1 <= stop <= config.trainer.total_epochs:
+        parser.error(f"--stop-after-epoch must be between 1 and {config.trainer.total_epochs}")
     seed = config.trainer.seed
     set_seed(seed)
     output = options.run / "ckpt"
     resume = get_last_checkpoint(str(output)) if output.exists() else None
     if options.preflight and resume:
         raise ValueError("Use a fresh preflight directory")
+    if stop is not None and resume and json.loads((Path(resume) / "trainer_state.json").read_text())["epoch"] >= stop:
+        print(f"Already reached epoch {stop} at {resume}")
+        return
     args = TrainingArguments(
         output_dir=str(output),
         bf16=True,
@@ -164,7 +186,7 @@ def main():
     for name, parameter in model.named_parameters():
         if name.startswith("model.visual.") and not name.startswith("model.visual.merger."):
             parameter.requires_grad_(False)
-    sequence_parallel.install(model, args.world_size)
+    sequence_parallel.install(model, args.world_size, pack_episodes=options.pack_episodes)
     trainer = EpisodeTrainer(
         model=model,
         args=args,
@@ -173,6 +195,15 @@ def main():
         data_collator=EpisodeCollator(processor.tokenizer.pad_token_id),
         callbacks=[Preflight() if options.preflight else EpochExport()],
     )
+    trainer.pack_episodes = options.pack_episodes
+    if stop is not None:
+
+        class StopAtEpoch(TrainerCallback):
+            def on_epoch_end(self, args, state, control, **kwargs):
+                if state.epoch >= stop:
+                    control.should_training_stop = True
+
+        trainer.add_callback(StopAtEpoch())
     trainer.train(resume_from_checkpoint=resume)
     dist.destroy_process_group()
 

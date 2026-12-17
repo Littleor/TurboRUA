@@ -6,6 +6,7 @@ see the entire episode. Parameters retain their original names and shapes.
 """
 
 from types import MethodType
+from typing import NamedTuple
 
 import torch
 import torch.distributed as dist
@@ -61,6 +62,34 @@ def local_tokens(x, dim, value=0):
     return x.chunk(p, dim=dim)[rank].contiguous()
 
 
+class EpisodeBoundaries(NamedTuple):
+    cu_seqlens: torch.Tensor
+    seq_idx: torch.Tensor
+    max_seqlen: int
+
+
+def shift_targets(labels, attention_mask=None):
+    """Shift within each padded row before packing or splitting across SP ranks."""
+    targets = F.pad(labels[:, 1:], (0, 1), value=-100)
+    if attention_mask is None:
+        return targets
+    return targets[attention_mask.bool()].unsqueeze(0)
+
+
+def pack_episodes(inputs_embeds, position_ids, attention_mask):
+    """Keep each episode's multimodal positions and reset all three sequence mixers."""
+    keep = attention_mask.bool()
+    lengths = keep.sum(-1, dtype=torch.int32)
+    hidden = inputs_embeds[keep].unsqueeze(0)
+    positions = position_ids[:, keep].unsqueeze(1)
+    # local_tokens adds future-only alignment padding to the very last episode.
+    lengths[-1] += (-hidden.size(1)) % dist.get_world_size()
+    cu = F.pad(lengths.cumsum(0, dtype=torch.int32), (1, 0))
+    ids = torch.arange(len(lengths), device=keep.device, dtype=torch.int32)
+    seq_idx = ids.repeat_interleave(lengths).unsqueeze(0).contiguous()
+    return hidden, positions, EpisodeBoundaries(cu, seq_idx, int(lengths.max()))
+
+
 def attention(self, hidden_states, position_embeddings, attention_mask=None, past_key_values=None, **kwargs):
     from transformers.models.qwen3_5.modeling_qwen3_5 import apply_rotary_pos_emb
 
@@ -83,21 +112,37 @@ def attention(self, hidden_states, position_embeddings, attention_mask=None, pas
         k = k.repeat_interleave(repeats, dim=1)
         v = v.repeat_interleave(repeats, dim=2)
     q, k, v = heads(q.transpose(1, 2)), heads(k.transpose(1, 2)), heads(v)
-    # CUDA must use Flash SDPA; never allocate quadratic attention matrices.
-    from torch.nn.attention import SDPBackend, sdpa_kernel
+    if attention_mask is not None:
+        from flash_attn import flash_attn_varlen_func
 
-    backends = [SDPBackend.FLASH_ATTENTION] if q.is_cuda else [SDPBackend.MATH]
-    with sdpa_kernel(backends):
-        out = F.scaled_dot_product_attention(
-            q.transpose(1, 2),
-            k.transpose(1, 2),
-            v.transpose(1, 2),
-            is_causal=True,
-            dropout_p=0.0,
-            scale=self.scaling,
-            enable_gqa=True,
-        )
-    out = tokens(out.transpose(1, 2)).reshape(b, s, -1)
+        cu, longest = attention_mask.cu_seqlens, attention_mask.max_seqlen
+        out = flash_attn_varlen_func(
+            q.squeeze(0),
+            k.squeeze(0),
+            v.squeeze(0),
+            cu,
+            cu,
+            longest,
+            longest,
+            softmax_scale=self.scaling,
+            causal=True,
+        ).unsqueeze(0)
+    else:
+        # CUDA must use Flash SDPA; never allocate quadratic attention matrices.
+        from torch.nn.attention import SDPBackend, sdpa_kernel
+
+        backends = [SDPBackend.FLASH_ATTENTION] if q.is_cuda else [SDPBackend.MATH]
+        with sdpa_kernel(backends):
+            out = F.scaled_dot_product_attention(
+                q.transpose(1, 2),
+                k.transpose(1, 2),
+                v.transpose(1, 2),
+                is_causal=True,
+                dropout_p=0.0,
+                scale=self.scaling,
+                enable_gqa=True,
+            ).transpose(1, 2)
+    out = tokens(out).reshape(b, s, -1)
     return self.o_proj(out * gate.reshape(b, s, -1).sigmoid()), None
 
 
@@ -125,8 +170,11 @@ def delta_net(self, hidden_states, cache_params=None, attention_mask=None, **kwa
     # uses a different accumulation path from a forced channels-first copy.
     mixed = torch.cat([q.flatten(2), k.flatten(2), v.flatten(2)], dim=-1).transpose(1, 2)
     if self.causal_conv1d_fn is not None and mixed.is_cuda:
-        mixed = self.causal_conv1d_fn(x=mixed, weight=weight, bias=None, activation=self.activation)
+        seq_idx = None if attention_mask is None else attention_mask.seq_idx
+        mixed = self.causal_conv1d_fn(x=mixed, weight=weight, bias=None, activation=self.activation, seq_idx=seq_idx)
     else:
+        if attention_mask is not None:
+            raise RuntimeError("Packed training requires CUDA causal-conv1d with seq_idx")
         mixed = F.silu(
             F.conv1d(mixed, weight[:, None], padding=self.conv_kernel_size - 1, groups=weight.shape[0])[..., :full]
         )
@@ -144,7 +192,15 @@ def delta_net(self, hidden_states, cache_params=None, attention_mask=None, **kwa
     if repeats > 1:
         q, k = q.repeat_interleave(repeats, dim=2), k.repeat_interleave(repeats, dim=2)
     out, _ = self.chunk_gated_delta_rule(
-        q, k, v, g=g, beta=beta, initial_state=None, output_final_state=False, use_qk_l2norm_in_kernel=True
+        q,
+        k,
+        v,
+        g=g,
+        beta=beta,
+        initial_state=None,
+        output_final_state=False,
+        use_qk_l2norm_in_kernel=True,
+        **({"cu_seqlens": attention_mask.cu_seqlens} if attention_mask is not None else {}),
     )
     out = tokens(out)
     z = self.in_proj_z(hidden_states).reshape(-1, self.head_v_dim)
@@ -181,8 +237,11 @@ def text_forward(
         valid &= (attention_mask[:, :-1] >= attention_mask[:, 1:]).all()
         if not bool(valid):
             raise ValueError("Only complete independent episodes with right padding are supported")
-    # Each batch row is a separate causal sequence. Future-only padding cannot
-    # influence any real token in attention or DeltaNet; padded labels have no loss.
+    boundaries = None
+    if self.pack_episodes:
+        if attention_mask is None:
+            raise ValueError("Packing requires an episode attention mask")
+        inputs_embeds, position_ids, boundaries = pack_episodes(inputs_embeds, position_ids, attention_mask)
     hidden = local_tokens(inputs_embeds, 1)
     positions = local_tokens(position_ids, -1)
     if positions.ndim == 3 and positions.shape[0] == 4:
@@ -190,12 +249,12 @@ def text_forward(
     embeddings = self.rotary_emb(hidden, positions)
     for layer in self.layers:
         hidden = layer(
-            hidden, position_embeddings=embeddings, attention_mask=None, past_key_values=None, use_cache=False
+            hidden, position_embeddings=embeddings, attention_mask=boundaries, past_key_values=None, use_cache=False
         )
     return Qwen3_5ModelOutputWithPast(last_hidden_state=self.norm(hidden))
 
 
-def install(model, size):
+def install(model, size, *, pack_episodes=True):
     if not dist.is_initialized() or dist.get_world_size() != size:
         raise ValueError("Sequence parallel group must equal the distributed world")
     language = model.model.language_model
@@ -205,6 +264,7 @@ def install(model, size):
     kv_heads = config.num_key_value_heads
     if kv_heads % size and size % kv_heads:
         raise ValueError("KV heads and sequence parallel group must divide one another")
+    language.pack_episodes = pack_episodes
     language.forward = MethodType(text_forward, language)
     for layer in language.layers:
         if layer.layer_type == "full_attention":

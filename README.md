@@ -18,7 +18,7 @@
 
 <p align="center"><img src="assets/overview.png" width="100%" alt="TurboRUA overview"></p>
 
-- **Train efficiently.** Training takes 344 A100 GPU-hours on a single 8×A100 node (8 h SFT + 35 h RL).
+- **Train efficiently.** Training takes 344 A100 GPU-hours on a single 8×A100 node (8 h SFT + 35 h RL; ~5 h SFT with episode packing).
 - **Think faster.** TurboRUA (RL) averages 8.62 s per action on one RTX 5090, 3.6× faster than 27B PEAR (31.02 s).
 - **Act better.** TurboRUA (RL) achieves 74.7% success on LIBERO, on par with 27B PEAR (74.4%). It outperforms both PEAR and the tool-augmented CaPtain-4B on unseen LIBERO-Plus perturbations (68.9%) and LIBERO-Para object-reference paraphrases (63.3%).
 
@@ -26,6 +26,7 @@ We train in two stages: **multi-source supervised fine-tuning (SFT)** on teacher
 
 ## News
 
+- **2026-12-17:** [Episode packing](examples/sft/README.md#episode-packing) is now the default for ZeRO-2 SFT, cutting time to the epoch 4 checkpoint from 8 h 12 min to 5 h 01 min on 8×A100 80 GB (1.63× speedup).
 - **2026-12-14:** We released the [TurboRUA paper](https://arxiv.org/abs/2612.21840) and open-sourced our [training and evaluation code](https://github.com/Littleor/TurboRUA), [model checkpoints](https://huggingface.co/collections/336labs/turborua), and [training dataset](https://huggingface.co/datasets/336labs/TurboRUA-Data).
 
 ## Release
@@ -75,6 +76,8 @@ bash examples/sft/install.sh
 RUN=$WORK_DIR/runs/sft/qwen3_5_4b_sft \
   bash examples/sft/run_sft.sh
 ```
+
+ZeRO-2 packs episodes by default. Pass `--no-pack-episodes` to use right-padded batches.
 
 ### 2. Online RL
 

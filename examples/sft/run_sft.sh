@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # SFT of Qwen3.5-4B on one eight-A100 node from TurboRUA-Data (scripts/download_dataset.sh) or a per-source episode
 # export: every epoch's end is exported as a Hugging Face model in RUN/models/epoch_<k>, which RL Stage 1 takes as
-# MODEL. Use --preflight for three updates with the full training schedule.
+# MODEL. ZeRO-2 packs episodes by default; pass --no-pack-episodes for padded batches.
+# Use --preflight for three updates with the full training schedule.
 #   WORK_DIR=<work dir> RUN=<run dir> bash examples/sft/run_sft.sh
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/../.." && pwd -P)

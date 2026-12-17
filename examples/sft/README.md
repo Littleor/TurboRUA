@@ -25,9 +25,15 @@ Available configurations in `336labs/TurboRUA-Data`:
 
 ## Recipe Details
 
-- Each update trains on four complete, right-padded episodes shared by all SP ranks. The sampler mixes tasks and sources, using length quartiles to limit padding. It keeps the final partial batch.
+- Each update trains on four complete episodes shared by all SP ranks. The sampler mixes tasks and sources by length quartile and keeps the final partial batch.
 - The [chat template](../../turborua/models/qwen3_5/chat_template.jinja) retains every assistant turn's reasoning. The loss averages over all supervised tokens after the generation prompt through `<|im_end|>\n`, including the newline.
 - The vision encoder is frozen except for the merger. AdamW uses a learning rate of `1e-5` for the language model and `5e-6` for the merger, weight decay `0.01` on matrices, and gradient clipping at `1.0`. The five-epoch cosine schedule starts with 5% linear warmup (rounded up). Seed: `20261204`.
+
+## Episode Packing
+
+ZeRO-2 packs episodes by default (`--pack-episodes`). After the model computes multimodal positions, the language model drops right padding and keeps only the trailing padding needed to split the sequence evenly across GPUs. FlashAttention, causal convolution, and DeltaNet each respect episode boundaries. Labels shift within each episode before packing, so no target crosses into the next episode.
+
+On one node with **8×A100 80 GB**, Qwen3.5-4B took **5 h 01 min** with packing versus **8 h 12 min** with `--no-pack-episodes` (1.63× faster). We measured wall time from launch through saving checkpoint 3,288 at the end of epoch 4, including checkpoint writes. Both runs used BF16, ZeRO-2, Ulysses SP8, the four default sources (3,288 episodes), and the same five-epoch learning-rate schedule. The supervised token count and learning rate matched at every update. Different CUDA kernels can still produce small numerical differences.
 
 ## Usage
 
@@ -40,6 +46,15 @@ RUN=$WORK_DIR/runs/sft/preflight bash examples/sft/run_sft.sh --preflight
 RUN=$WORK_DIR/runs/sft/qwen3_5_4b_sft \
   bash examples/sft/run_sft.sh
 ```
+
+To use right-padded batches instead, use a separate run directory:
+
+```bash
+RUN=$WORK_DIR/runs/sft/qwen3_5_4b_sft_padded \
+  bash examples/sft/run_sft.sh --no-pack-episodes
+```
+
+The packing options apply only to the default ZeRO-2 backend. Packing requires FlashAttention 2, flash-linear-attention, and causal-conv1d from the installation steps above.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
