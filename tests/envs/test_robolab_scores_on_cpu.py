@@ -156,6 +156,31 @@ def test_a_run_that_stopped_before_its_records_is_scored_from_its_logs(task_tabl
     assert len(lines) == 7  # the two tasks with an ended episode, each on its line
 
 
+def test_a_stopped_run_keeps_its_scores_when_the_last_call_was_partly_written(task_table, stopped_run, capsys):
+    with (stopped_run.path / "sim" / "actions_1.jsonl").open("a") as log:
+        log.write('{"uid": "h", "action":')
+    args = argparse.Namespace(runs=[str(stopped_run.path)], task_table=str(task_table), json=None)
+
+    RoboLabBenchmarkScores(args).run()
+
+    output = capsys.readouterr().out
+    assert "3 ended episodes from its logs, unfinished {'CupsTask': 1}" in output
+    assert "RoboLab-120: 2/3 SR 66.7% Score 91.7" in output
+
+
+@pytest.mark.parametrize("finished", [False, True])
+def test_an_invalid_action_line_still_fails_if_the_line_or_the_run_is_complete(
+    task_table, stopped_run, ended_run, finished
+):
+    run = ended_run if finished else stopped_run
+    with (run.path / "sim" / "actions_1.jsonl").open("a") as log:
+        log.write('{"uid": "h", "action":' + ("" if finished else "\n"))
+    args = argparse.Namespace(runs=[str(run.path)], task_table=str(task_table), json=None)
+
+    with pytest.raises(json.JSONDecodeError):
+        RoboLabBenchmarkScores(args).run()
+
+
 def test_an_evaluation_without_its_summary_is_called_unfinished_and_scored_from_its_logs(
     task_table, stopped_run, capsys
 ):

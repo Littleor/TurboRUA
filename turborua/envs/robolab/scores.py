@@ -124,22 +124,28 @@ class RoboLabBenchmarkScores:
         """A run's episodes from its records, each with its success and, from the tool's last call for its uid,
         RoboLab's end (success | time_limit | physics_diverged; None: the protocol ended it) and last subtask progress;
         from its logs (``logged_episodes``) when its evaluation did not finish: no records, or records without their
-        summary."""
+        summary. An interrupted run can leave a partial last line in each tool log."""
+        record_paths = glob.glob(os.path.join(run_dir, "val_dumps", "eval_*.jsonl"))
+        [record_path] = record_paths or [None]
+        finished = record_path is not None and os.path.exists(os.path.splitext(record_path)[0] + self.SUMMARY_SUFFIX)
         last_calls, action_counts = {}, collections.Counter()
         for path in glob.glob(os.path.join(run_dir, "sim", "actions_*.jsonl")):
             with open(path) as log:
                 for line in log:
-                    call = json.loads(line)
+                    try:
+                        call = json.loads(line)
+                    except json.JSONDecodeError:
+                        if finished or line.endswith("\n"):
+                            raise
+                        break
                     action_counts[call["uid"]] += call["action"] is not None
                     if call["uid"] not in last_calls or call["time"] >= last_calls[call["uid"]]["time"]:
                         last_calls[call["uid"]] = call
 
-        record_paths = glob.glob(os.path.join(run_dir, "val_dumps", "eval_*.jsonl"))
-        if not record_paths:
+        if record_path is None:
             return self.logged_episodes(run_dir, last_calls, action_counts, "no records")
 
-        [record_path] = record_paths
-        if not os.path.exists(os.path.splitext(record_path)[0] + self.SUMMARY_SUFFIX):
+        if not finished:
             with open(record_path) as dump:
                 record_n = sum(1 for _ in dump)
             records_state = f"unfinished evaluation, {record_n} episodes recorded and no summary"
