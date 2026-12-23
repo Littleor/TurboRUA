@@ -33,12 +33,10 @@ export PYTHONPATH=$ROOT/turborua/utils/sitecustomize:$ROOT:$ROOT/3rdparty/verl/s
 source "$ROOT/scripts/gpu_process_variables.sh" "$VERL_ENV"
 export PYTORCH_CUDA_ALLOC_CONF=${PYTORCH_CUDA_ALLOC_CONF:-expandable_segments:True}
 read -ra SOURCE_LIST <<< "$SOURCES"
-case "${SFT_BACKEND:-zero2}" in
+SFT_BACKEND=${SFT_BACKEND:-zero2}
+case "$SFT_BACKEND" in
   zero2)
     [[ "$SP" == "$NPROC" ]] || { echo "ZeRO-2 needs SP=NPROC" >&2; exit 1; }
-    export PYTHONPATH=$ROOT:$ROOT/3rdparty/verl/src:${SFT_DEPS:-$WORK_DIR/envs/sft}
-    exec torchrun --standalone --nproc_per_node="$NPROC" -m turborua.sft.zero2 \
-      --model "$MODEL" --data-dir "$DATA_DIR" --run "$RUN" --sources "${SOURCE_LIST[@]}" "$@"
     ;;
   fsdp2) ;;
   *) echo "Unknown SFT_BACKEND: $SFT_BACKEND" >&2; exit 1 ;;
@@ -48,6 +46,9 @@ SWANLAB_ENV_FILE=${SWANLAB_ENV_FILE:-$WORK_DIR/secrets/swanlab.env}
 if [ -f "$SWANLAB_ENV_FILE" ]; then
   # shellcheck source=/dev/null
   source "$SWANLAB_ENV_FILE"
+fi
+if [ -n "${SWANLAB_API_KEY:-}" ]; then
+  export SWANLAB_API_KEY
 fi
 export SWANLAB_MODE=${SWANLAB_MODE:-cloud}
 export SWANLAB_LOG_DIR=$RUN/swanlog
@@ -59,12 +60,26 @@ if [ -z "${LOGGER:-}" ]; then
   fi
 fi
 export TENSORBOARD_DIR=$RUN/tensorboard
-mkdir -p "$RUN" "$LOCAL_DIR"
-git -C "$ROOT" rev-parse HEAD > "$RUN/commit" 2> /dev/null || true
-
 if [ ! -d "$DATA_DIR" ]; then
   echo "DATA_DIR not found: $DATA_DIR (run: WORK_DIR=$WORK_DIR bash scripts/download_dataset.sh)" >&2
   exit 1
+fi
+mkdir -p "$RUN" "$LOCAL_DIR"
+git -C "$ROOT" rev-parse HEAD > "$RUN/commit" 2> /dev/null || true
+
+if [ "$SFT_BACKEND" = "zero2" ]; then
+  export PYTHONPATH=$ROOT:$ROOT/3rdparty/verl/src:${SFT_DEPS:-$WORK_DIR/envs/sft}
+  EXTRA_ARGS=(
+    --project-name "$PROJECT_NAME"
+    --experiment-name "$EXPERIMENT_NAME"
+  )
+  if [[ ",$LOGGER," =~ [^a-zA-Z0-9_]swanlab[^a-zA-Z0-9_] ]]; then
+    EXTRA_ARGS+=(--swanlab)
+  else
+    EXTRA_ARGS+=(--no-swanlab)
+  fi
+  exec torchrun --standalone --nproc_per_node="$NPROC" -m turborua.sft.zero2 \
+    --model "$MODEL" --data-dir "$DATA_DIR" --run "$RUN" --sources "${SOURCE_LIST[@]}" "${EXTRA_ARGS[@]}" "$@"
 fi
 IFS=,
 SOURCES_CSV="${SOURCE_LIST[*]}"

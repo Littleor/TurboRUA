@@ -65,8 +65,10 @@ The packing options apply only to the default ZeRO-2 backend. Packing requires F
 | `SOURCES` | `teacher_sampling student_sampling expert_libero_official expert_extra` | Space-separated dataset configurations to train on |
 | `NPROC` / `SP` | `8` / `8` | GPUs and Ulysses sequence-parallel size |
 | `SFT_BACKEND` | `zero2` | One SP group (`SP=NPROC`), or `fsdp2` for the packed veRL trainer |
+| `PROJECT_NAME` / `EXPERIMENT_NAME` | `turborua-sft` / `$(basename "$RUN")` | SwanLab project and run name (both backends) |
+| `SWANLAB_ENV_FILE` / `SWANLAB_MODE` | `$WORK_DIR/secrets/swanlab.env` / `cloud` | Optional SwanLab key file and mode (`cloud`, `online`, `local`, `offline`, `disabled`; skipped in `--preflight`) |
 
-The default backend saves every epoch as a Hugging Face checkpoint under `$RUN/ckpt/checkpoint-<step>` (linked at `$RUN/models/epoch_<k>`) and retains DeepSpeed resume state only on the latest saved epoch checkpoint. Re-run the same command to resume from the latest checkpoint.
+The default backend logs to SwanLab automatically when `SWANLAB_API_KEY` is present (or pass `--no-swanlab` / `LOGGER='[console]'` to disable it), saves every epoch as a Hugging Face checkpoint under `$RUN/ckpt/checkpoint-<step>` (linked at `$RUN/models/epoch_<k>`), and retains DeepSpeed resume state only on the latest saved epoch checkpoint. Re-run the same command to resume from the latest checkpoint.
 
 ### Optional FSDP2 Backend
 
