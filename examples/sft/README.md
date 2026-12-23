@@ -66,7 +66,7 @@ The packing options apply only to the default ZeRO-2 backend. Packing requires F
 | `NPROC` / `SP` | `8` / `8` | GPUs and Ulysses sequence-parallel size |
 | `SFT_BACKEND` | `zero2` | One SP group (`SP=NPROC`), or `fsdp2` for the packed veRL trainer |
 
-The default backend saves resumable checkpoints under `$RUN/ckpt/checkpoint-<step>`. Each `$RUN/models/epoch_<k>` links to the corresponding Hugging Face checkpoint. Re-run the same command to resume from the latest checkpoint.
+The default backend saves every epoch as a Hugging Face checkpoint under `$RUN/ckpt/checkpoint-<step>` (linked at `$RUN/models/epoch_<k>`) and retains DeepSpeed resume state only on the latest saved epoch checkpoint. Re-run the same command to resume from the latest checkpoint.
 
 ### Optional FSDP2 Backend
 

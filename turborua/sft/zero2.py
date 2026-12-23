@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import shutil
 from pathlib import Path
 
 import torch
@@ -89,14 +90,63 @@ class EpisodeTrainer(Trainer):
         return super().log(logs, start_time)
 
 
+RESUME_STATE_GLOBS = (
+    "global_step*",
+    "latest",
+    "zero_to_fp32.py",
+    "optimizer.pt",
+    "scheduler.pt",
+    "scaler.pt",
+    "rng_state.pth",
+    "rng_state_*.pth",
+)
+
+
+def _checkpoint_step(path: Path) -> int | None:
+    prefix = "checkpoint-"
+    if not path.name.startswith(prefix):
+        return None
+    suffix = path.name[len(prefix) :]
+    return int(suffix) if suffix.isdigit() else None
+
+
+def prune_resume_states(output_dir: Path, keep: Path) -> list[Path]:
+    """Keep HF model weights on every saved epoch checkpoint, retaining resume state only on `keep`."""
+    keep_resolved = keep.resolve()
+    keep_step = _checkpoint_step(keep)
+    removed = []
+    for checkpoint in sorted(output_dir.glob("checkpoint-*")):
+        if not checkpoint.is_dir() or checkpoint.resolve() == keep_resolved:
+            continue
+        step = _checkpoint_step(checkpoint)
+        if keep_step is not None and (step is None or step >= keep_step):
+            continue
+        for pattern in RESUME_STATE_GLOBS:
+            for artifact in sorted(checkpoint.glob(pattern)):
+                if artifact.is_dir():
+                    shutil.rmtree(artifact)
+                else:
+                    artifact.unlink()
+                removed.append(artifact)
+    return removed
+
+
 class EpochExport(TrainerCallback):
     def on_save(self, args, state, control, **kwargs):
-        if state.is_world_process_zero and state.epoch.is_integer():
-            checkpoint = Path(args.output_dir) / f"checkpoint-{state.global_step}"
-            export = checkpoint.parent.parent / "models" / f"epoch_{int(state.epoch)}"
-            export.parent.mkdir(exist_ok=True)
-            if not export.exists():
-                export.symlink_to(Path("../ckpt") / checkpoint.name, target_is_directory=True)
+        if dist.is_initialized():
+            dist.barrier()
+        if state.is_world_process_zero:
+            output_dir = Path(args.output_dir)
+            checkpoint = output_dir / f"checkpoint-{state.global_step}"
+            if state.epoch is not None and round(state.epoch) >= 1 and abs(state.epoch - round(state.epoch)) < 1e-6:
+                export = checkpoint.parent.parent / "models" / f"epoch_{int(round(state.epoch))}"
+                export.parent.mkdir(exist_ok=True)
+                if not export.exists():
+                    export.symlink_to(Path("../ckpt") / checkpoint.name, target_is_directory=True)
+            if checkpoint.is_dir():
+                prune_resume_states(output_dir, keep=checkpoint)
+        if dist.is_initialized():
+            dist.barrier()
 
 
 class Preflight(TrainerCallback):
