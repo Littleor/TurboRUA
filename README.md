@@ -7,6 +7,9 @@
 
 ### Think Faster, Act Better: Scaling Down Tool-Free Robot-Use Agents
 
+<a href="https://littleor.github.io/RUA-Leaderboards/model/turborua-4b-rl/"><img src="https://raw.githubusercontent.com/Littleor/RUA-Leaderboards/badges/libero/turborua-4b-rl.svg" alt="TurboRUA-RL on the RUA Leaderboard"></a>
+<a href="https://littleor.github.io/RUA-Leaderboards/model/turborua-4b-sft/"><img src="https://raw.githubusercontent.com/Littleor/RUA-Leaderboards/badges/libero/turborua-4b-sft.svg" alt="TurboRUA-SFT on the RUA Leaderboard"></a>
+
 <a href="https://littleor.github.io/TurboRUA/"><img src="assets/badges/project-page.svg" alt="Project Page"></a>
 <a href="https://arxiv.org/abs/2612.21840"><img src="assets/badges/paper.svg" alt="TurboRUA Paper (arXiv)"></a>
 <a href="https://huggingface.co/collections/336labs/turborua"><img src="assets/badges/huggingface-models.svg" alt="Hugging Face Models"></a>
@@ -26,6 +29,7 @@ We train in two stages: **multi-source supervised fine-tuning (SFT)** on teacher
 
 ## News
 
+- **2026-12-24:** TurboRUA joined the [RUA Leaderboard](https://littleor.github.io/RUA-Leaderboards/), where [TurboRUA (RL)](https://littleor.github.io/RUA-Leaderboards/model/turborua-4b-rl/) ranks 2nd and [TurboRUA (SFT)](https://littleor.github.io/RUA-Leaderboards/model/turborua-4b-sft/) ranks 6th on LIBERO.
 - **2026-12-17:** [Episode packing](examples/sft/README.md#episode-packing) is now the default for ZeRO-2 SFT, cutting time to the epoch 4 checkpoint from 8 h 12 min to 5 h 01 min on 8×A100 80 GB (1.63× speedup).
 - **2026-12-14:** We released the [TurboRUA paper](https://arxiv.org/abs/2612.21840) and open-sourced our [training and evaluation code](https://github.com/Littleor/TurboRUA), [model checkpoints](https://huggingface.co/collections/336labs/turborua), and [training dataset](https://huggingface.co/datasets/336labs/TurboRUA-Data).
 
