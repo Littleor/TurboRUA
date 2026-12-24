@@ -117,7 +117,7 @@ bash scripts/export_checkpoint.sh \
 
 ## Evaluation
 
-Start a rollout-only Ray node on your GPU machine (terminal 1; `LIBERO_SERVERS_PER_NODE=16` or match your CPU cores):
+Start a rollout-only Ray node on your own GPU machine (terminal 1; `LIBERO_SERVERS_PER_NODE=16` or match your CPU cores):
 
 ```bash
 export WORK_DIR=/path/to/turborua-work
