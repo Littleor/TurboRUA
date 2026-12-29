@@ -7,8 +7,10 @@
 
 ### Think Faster, Act Better: Scaling Down Tool-Free Robot-Use Agents
 
-<a href="https://littleor.github.io/RUA-Leaderboards/model/turborua-4b-rl/"><img src="https://raw.githubusercontent.com/Littleor/RUA-Leaderboards/badges/libero/turborua-4b-rl.svg" alt="TurboRUA-RL on the RUA Leaderboard"></a>
-<a href="https://littleor.github.io/RUA-Leaderboards/model/turborua-4b-sft/"><img src="https://raw.githubusercontent.com/Littleor/RUA-Leaderboards/badges/libero/turborua-4b-sft.svg" alt="TurboRUA-SFT on the RUA Leaderboard"></a>
+[![TurboRUA-RL on the RUA Leaderboard (4B models)](https://raw.githubusercontent.com/Littleor/RUA-Leaderboards/badges/libero/turborua-4b-rl/size.svg)](https://leaderboard.ieai.cc/?size=4B#board)
+[![TurboRUA-SFT on the RUA Leaderboard (4B models)](https://raw.githubusercontent.com/Littleor/RUA-Leaderboards/badges/libero/turborua-4b-sft/size.svg)](https://leaderboard.ieai.cc/?size=4B#board)
+<!-- <a href="https://littleor.github.io/RUA-Leaderboards/model/turborua-4b-rl/"><img src="https://raw.githubusercontent.com/Littleor/RUA-Leaderboards/badges/libero/turborua-4b-rl.svg" alt="TurboRUA-RL on the RUA Leaderboard"></a> -->
+<!-- <a href="https://littleor.github.io/RUA-Leaderboards/model/turborua-4b-sft/"><img src="https://raw.githubusercontent.com/Littleor/RUA-Leaderboards/badges/libero/turborua-4b-sft.svg" alt="TurboRUA-SFT on the RUA Leaderboard"></a> -->
 
 <a href="https://littleor.github.io/TurboRUA/"><img src="assets/badges/project-page.svg" alt="Project Page"></a>
 <a href="https://arxiv.org/abs/2612.21840"><img src="assets/badges/paper.svg" alt="TurboRUA Paper (arXiv)"></a>
