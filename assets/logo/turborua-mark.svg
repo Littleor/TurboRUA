@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="256" height="256">
+  <title>TurboRUA</title>
+  <rect width="64" height="64" rx="14" fill="#0A0A0A"/>
+  <g transform="translate(21.79 48.99) scale(0.9734)">
+    <path fill="#FFFFFF" stroke="#FFFFFF" stroke-width="0.7" d="M11.66 0V-29.14H0.48V-34.56H28.63V-29.14H17.45V0Z"/>
+    <path fill="#2F8CFF" d="M-6.4,-26.2H8.21A1.6,1.6 0 0 1 8.21,-23H-6.4A1.6,1.6 0 0 1 -6.4,-26.2ZM-0.9,-19.9H8.21A1.6,1.6 0 0 1 8.21,-16.7H-0.9A1.6,1.6 0 0 1 -0.9,-19.9ZM4.6,-13.6H8.21A1.6,1.6 0 0 1 8.21,-10.4H4.6A1.6,1.6 0 0 1 4.6,-13.6Z"/>
+  </g>
+</svg>
