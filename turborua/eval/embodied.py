@@ -14,6 +14,7 @@ from omegaconf import DictConfig
 from turborua.trainer.config import RunConfig
 from turborua.trainer.runner import TurboRUATaskRunner
 from turborua.trainer.trainer import SessionCapMixin
+from turborua.utils.file_utils import write_lines_atomically
 from verl.experimental.reward_loop import RewardLoopManager
 from verl.trainer.main_ppo import run_ppo
 from verl.trainer.ppo.v1 import AgentLoopManagerTQ
@@ -64,9 +65,9 @@ class EmbodiedEvaluationTrainer(SessionCapMixin, PPOTrainer):
         self.finished_envs = {self.env_key(record["extra_fields"]["episode"]["env"]) for record in records}
         if records:
             print(f"resuming {records_path}: {len(self.finished_envs)} of {len(self.train_dataset)} episodes done")
-        with open(records_path, "w") as records_file:
-            records_file.writelines(json.dumps(record) + "\n" for record in records)
-            records_file.flush()
+        # a second interruption while dropping an incomplete group must not cost the groups already finished
+        write_lines_atomically(records_path, (json.dumps(record) + "\n" for record in records))
+        with open(records_path, "a", encoding="utf-8") as records_file:
             # a group at a time, while the cap keeps the replicas refilled: its records are in the file as soon as the
             # replay buffer hands it over, so an evaluation that is ended early keeps the episodes it finished
             for _ in range(len(self.train_dataset) - len(self.finished_envs)):
