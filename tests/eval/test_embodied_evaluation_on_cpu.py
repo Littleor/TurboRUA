@@ -359,6 +359,24 @@ def test_an_evaluation_started_again_in_its_run_directory_runs_only_the_episodes
     assert summary == EmbodiedEvaluationTrainer.summarize(STEP, records)
 
 
+def test_an_evaluation_interrupted_while_resuming_keeps_all_finished_episodes(tmp_path, monkeypatch):
+    earlier = [{"uid": str(i), "extra_fields": {"episode": {"env": {"t": i}}}} for i in range(2)]
+    records_path = tmp_path / f"eval_{STEP}.jsonl"
+    records_path.write_text("".join(json.dumps(record) + "\n" for record in earlier) + '{"uid": "cut off')
+    dumps = json.dumps
+
+    def end_at_second_record(value, **kwargs):
+        if value == earlier[1]:
+            raise EvaluationEnded
+        return dumps(value, **kwargs)
+
+    monkeypatch.setattr(json, "dumps", end_at_second_record)
+    with pytest.raises(EvaluationEnded):
+        QueueEvaluation(tmp_path, episode_n=3, replay_buffer=None).fit(agent_loop_manager=None)
+
+    assert EmbodiedEvaluationTrainer.finished_records(str(records_path), group_size=1) == earlier
+
+
 def test_a_group_the_file_holds_in_part_is_run_again():
     records = [{"extra_fields": {"episode": {"env": {"t": t}}}} for t in (0, 0, 1)]
 
